@@ -1,0 +1,82 @@
+name: Sync README TODOs
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/sync-readme-todos.yml
+
+permissions:
+  contents: write
+
+jobs:
+  sync-readme:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore README baseline and apply dev TODO changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout main -- README.md
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          readme = Path('README.md')
+          lines = readme.read_text(encoding='utf-8').splitlines()
+          updated = []
+
+          utils_pattern = re.compile(r'(\*\*luffy/deepscaler/utils\.py:)(\d+)(\*\*)')
+          protocol_pattern = re.compile(r'(\*\*luffy/verl/verl/protocol\.py:)(\d+)(\*\*)')
+          protocol_drop = {114, 115, 116, 131, 132, 134}
+          protocol_map = {
+              117: 114,
+              118: 115,
+              133: 136,
+              135: 137,
+              156: 169,
+              252: 265,
+              338: 351,
+          }
+
+          for line in lines:
+              match = utils_pattern.search(line)
+              if match:
+                  old_number = int(match.group(2))
+                  if 45 <= old_number <= 49:
+                      continue
+                  if 50 <= old_number <= 52:
+                      new_number = old_number - 5
+                  elif 88 <= old_number <= 95:
+                      new_number = old_number + 19
+                  else:
+                      new_number = old_number
+                  line = utils_pattern.sub(rf'\g<1>{new_number}\g<3>', line, count=1)
+
+              match = protocol_pattern.search(line)
+              if match:
+                  old_number = int(match.group(2))
+                  if old_number in protocol_drop:
+                      continue
+                  new_number = protocol_map.get(old_number, old_number)
+                  line = protocol_pattern.sub(rf'\g<1>{new_number}\g<3>', line, count=1)
+
+              updated.append(line)
+
+          readme.write_text('\n'.join(updated) + '\n', encoding='utf-8')
+          PY
+
+          if git diff --quiet -- README.md; then
+            echo 'README is already synchronized'
+          else
+            git add README.md
+            git commit -m "docs: sync TODO list with dev implementations"
+            git push origin dev
+          fi
